@@ -29,23 +29,45 @@ data class DeviceInfo(
 )
 
 @Serializable
+data class ScaledIntrinsics(
+    val width: Int,
+    val height: Int,
+    val fx: Float,
+    val fy: Float,
+    val cx: Float,
+    val cy: Float,
+    val skew: Float
+)
+
+@Serializable
 data class CameraCalibrationInfo(
     val cameraId: String,
     val lensFacing: String,
     val sensorOrientationDeg: Int,
+    val orientationHintDeg: Int = 0,
     val timestampSource: String,
     val videoWidth: Int,
     val videoHeight: Int,
     val targetFps: Int,
-    val intrinsicCalibration: List<Float>? = null, // [fx, fy, cx, cy, skew]
+    val intrinsicCalibration: List<Float>? = null, // [fx, fy, cx, cy, skew] in pre-correction active array
+    val sensorVideoIntrinsics: ScaledIntrinsics? = null,
+    val orientedVideoIntrinsics: ScaledIntrinsics? = null,
     val distortionCoefficients: List<Float>? = null,
     val poseRotation: List<Float>? = null,
     val poseTranslation: List<Float>? = null,
     val poseReference: String? = null,
     val activeArraySize: String? = null,
+    val preCorrectionActiveArraySize: String? = null,
     val pixelArraySize: String? = null,
     val physicalSizeMm: String? = null,
-    val availableFocalLengthsMm: List<Float> = emptyList()
+    val availableFocalLengthsMm: List<Float> = emptyList(),
+    val opticalStabilizationSupported: Boolean = false,
+    val videoStabilizationSupported: Boolean = false,
+    val opticalStabilizationRequested: Boolean = false,
+    val videoStabilizationRequested: Boolean = false,
+    val observedOpticalStabilizationMode: String? = null,
+    val observedVideoStabilizationMode: String? = null,
+    val lockedFocusDistanceDiopters: Float? = null
 )
 
 @Serializable
@@ -74,13 +96,16 @@ data class CaptureSettingsSnapshot(
     val recordNmea: Boolean,
     val recordAudio: Boolean,
     val lockExposureDuringCapture: Boolean,
-    val lockFocusDuringCapture: Boolean
+    val lockFocusDuringCapture: Boolean,
+    val enableOpticalStabilization: Boolean = false,
+    val enableVideoStabilization: Boolean = false
 )
 
 @Serializable
 data class SampleCounts(
     val videoFrames: Long = 0,
     val mp4ExtractedFrames: Long = 0,
+    val droppedVideoBuffers: Long = 0,
     val accel: Long = 0,
     val gyro: Long = 0,
     val mag: Long = 0,

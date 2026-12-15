@@ -29,7 +29,9 @@ data class CaptureSettings(
     val recordNmea: Boolean = false,
     val recordAudio: Boolean = false,
     val lockExposureDuringCapture: Boolean = false,
-    val lockFocusDuringCapture: Boolean = false
+    val lockFocusDuringCapture: Boolean = false,
+    val enableOpticalStabilization: Boolean = false,
+    val enableVideoStabilization: Boolean = false
 )
 
 data class CameraLensOption(

@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
@@ -260,7 +262,10 @@ private fun SessionDetailDialog(
         onDismissRequest = onDismiss,
         title = { Text(summary.sessionId, fontFamily = FontFamily.Monospace) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 Text("경로: ${summary.directoryPath}", style = MaterialTheme.typography.bodySmall)
                 if (meta != null) {
                     Text(
@@ -269,12 +274,32 @@ private fun SessionDetailDialog(
                     )
                     meta.camera?.let { cam ->
                         Text(
-                            "카메라: ID=${cam.cameraId}, ${cam.videoWidth}x${cam.videoHeight}, TS=${cam.timestampSource}",
+                            "카메라: ID=${cam.cameraId}, ${cam.videoWidth}x${cam.videoHeight}, rot=${cam.orientationHintDeg}°, TS=${cam.timestampSource}",
                             style = MaterialTheme.typography.bodySmall
                         )
-                        cam.intrinsicCalibration?.let { intr ->
+                        Text(
+                            "흔들림 보정: OIS=${cam.observedOpticalStabilizationMode ?: if (cam.opticalStabilizationRequested) "REQ_ON" else "REQ_OFF"} | EIS=${cam.observedVideoStabilizationMode ?: if (cam.videoStabilizationRequested) "REQ_ON" else "REQ_OFF"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        cam.orientedVideoIntrinsics?.let { vIntr ->
                             Text(
-                                "내부 파라미터: ${intr.joinToString(", ") { String.format(Locale.US, "%.2f", it) }}",
+                                String.format(
+                                    Locale.US,
+                                    "영상 내부파라미터 (%dx%d): fx=%.2f, fy=%.2f, cx=%.2f, cy=%.2f",
+                                    vIntr.width,
+                                    vIntr.height,
+                                    vIntr.fx,
+                                    vIntr.fy,
+                                    vIntr.cx,
+                                    vIntr.cy
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        } ?: cam.intrinsicCalibration?.let { intr ->
+                            Text(
+                                "센서 내부파라미터: ${intr.joinToString(", ") { String.format(Locale.US, "%.2f", it) }}",
                                 style = MaterialTheme.typography.bodySmall,
                                 fontFamily = FontFamily.Monospace
                             )
@@ -283,7 +308,7 @@ private fun SessionDetailDialog(
                     val sc = meta.sampleCounts
                     Text(
                         "샘플 수:\n" +
-                            "• Video Frames: ${sc.videoFrames} (MP4 PTS: ${sc.mp4ExtractedFrames})\n" +
+                            "• Video Frames: ${sc.videoFrames} (MP4 PTS: ${sc.mp4ExtractedFrames}, Dropped: ${sc.droppedVideoBuffers})\n" +
                             "• Accel: ${sc.accel} | Gyro: ${sc.gyro}\n" +
                             "• Mag: ${sc.mag} | RotVec: ${sc.rotationVector}\n" +
                             "• Baro: ${sc.barometer} | GPS: ${sc.gps} | GNSS Status: ${sc.gnssStatus}",

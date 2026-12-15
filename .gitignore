@@ -8,3 +8,6 @@
 /captures
 .externalNativeBuild
 .cxx
+.kotlin/
+.vscode/
+output_Result/

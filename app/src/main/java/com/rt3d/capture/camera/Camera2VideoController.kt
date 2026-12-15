@@ -61,16 +61,40 @@ class Camera2VideoController(
     private var activeCsvManager: SessionCsvManager? = null
 
     private val frameCounter = AtomicLong(0L)
+    private val droppedBufferCounter = AtomicLong(0L)
+
+    @Volatile
+    private var latestFocusDistance: Float? = null
+
+    @Volatile
+    private var observedOisMode: String? = null
+
+    @Volatile
+    private var observedEisMode: String? = null
 
     @Volatile
     var isRecording: Boolean = false
         private set
+
+    data class RecordingDiagnostics(
+        val droppedVideoBuffers: Long,
+        val observedOisMode: String?,
+        val observedEisMode: String?
+    )
 
     fun listAvailableCameras(): List<CameraLensOption> {
         return CameraCalibrationExtractor.listCameraOptions(cameraManager)
     }
 
     fun getCapturedFrameCount(): Long = frameCounter.get()
+
+    fun getRecordingDiagnostics(): RecordingDiagnostics {
+        return RecordingDiagnostics(
+            droppedVideoBuffers = droppedBufferCounter.get(),
+            observedOisMode = observedOisMode,
+            observedEisMode = observedEisMode
+        )
+    }
 
     fun attachTextureView(view: TextureView, rotation: Int, settings: CaptureSettings) {
         textureView = view
@@ -170,14 +194,21 @@ class Camera2VideoController(
         closeCaptureSessionOnly()
         releaseMediaRecorder()
 
+        val orientationHint = computeOrientationHint(chars)
+        val lockedFocusDist = resolveLockedFocusDistance(chars, settings)
+
         val calibration = CameraCalibrationExtractor.extractCalibrationInfo(
             cameraId = cameraId,
             chars = chars,
             videoSize = currentVideoSize,
-            targetFps = settings.targetFps
+            targetFps = settings.targetFps,
+            orientationHintDeg = orientationHint,
+            opticalStabilizationRequested = settings.enableOpticalStabilization,
+            videoStabilizationRequested = settings.enableVideoStabilization,
+            lockedFocusDistanceDiopters = lockedFocusDist
         )
 
-        val recorder = prepareMediaRecorder(outputMp4File, chars, settings) ?: return null
+        val recorder = prepareMediaRecorder(outputMp4File, orientationHint, settings) ?: return null
         mediaRecorder = recorder
         val recSurface = recorder.surface
         recorderSurface = recSurface
@@ -187,6 +218,9 @@ class Camera2VideoController(
         previewSurface = prevSurface
 
         frameCounter.set(0L)
+        droppedBufferCounter.set(0L)
+        observedOisMode = null
+        observedEisMode = null
         activeCsvManager = csvManager
 
         val outputs = listOf(OutputConfiguration(prevSurface), OutputConfiguration(recSurface))
@@ -203,11 +237,11 @@ class Camera2VideoController(
                         val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                             addTarget(prevSurface)
                             addTarget(recSurface)
-                            applyCaptureSettings(this, chars, settings)
+                            applyCaptureSettings(this, chars, settings, lockedFocusDist)
                         }
-                        session.setRepeatingRequest(builder.build(), recordCaptureCallback, cameraHandler)
                         recorder.start()
                         isRecording = true
+                        session.setRepeatingRequest(builder.build(), recordCaptureCallback, cameraHandler)
                     } catch (t: Throwable) {
                         isRecording = false
                         activeCsvManager = null
@@ -287,8 +321,9 @@ class Camera2VideoController(
                             addTarget(prevSurface)
                             set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
                             set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                            applyStabilizationSettings(this, chars, currentSettings)
                         }
-                        session.setRepeatingRequest(builder.build(), null, cameraHandler)
+                        session.setRepeatingRequest(builder.build(), previewCaptureCallback, cameraHandler)
                     } catch (t: Throwable) {
                         onError("Preview request failed: ${t.message}")
                     }
@@ -300,6 +335,18 @@ class Camera2VideoController(
             }
         )
         camera.createCaptureSession(config)
+    }
+
+    private val previewCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
+        override fun onCaptureCompleted(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            result: TotalCaptureResult
+        ) {
+            result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { dist ->
+                latestFocusDistance = dist
+            }
+        }
     }
 
     private val recordCaptureCallback = object : CameraCaptureSession.CaptureCallback() {
@@ -319,6 +366,26 @@ class Camera2VideoController(
             val focalLengthMm = result.get(CaptureResult.LENS_FOCAL_LENGTH)
             val focusDistance = result.get(CaptureResult.LENS_FOCUS_DISTANCE)
 
+            if (observedOisMode == null) {
+                observedOisMode = when (result.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)) {
+                    CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF -> "OFF"
+                    CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON -> "ON"
+                    null -> null
+                    else -> "OTHER"
+                }
+            }
+            if (observedEisMode == null) {
+                val eisMode = result.get(CaptureResult.CONTROL_VIDEO_STABILIZATION_MODE)
+                observedEisMode = when {
+                    eisMode == null -> null
+                    eisMode == CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF -> "OFF"
+                    eisMode == CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON -> "ON"
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        eisMode == CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_PREVIEW_STABILIZATION -> "PREVIEW"
+                    else -> "OTHER($eisMode)"
+                }
+            }
+
             val row = CsvFormatter.formatVideoFrame(
                 frameIndex = idx,
                 frameNumber = result.frameNumber,
@@ -333,29 +400,100 @@ class Camera2VideoController(
             )
             csv.log(StreamType.VIDEO_FRAMES, row)
         }
+
+        override fun onCaptureBufferLost(
+            session: CameraCaptureSession,
+            request: CaptureRequest,
+            target: Surface,
+            frameNumber: Long
+        ) {
+            if (target == recorderSurface) {
+                droppedBufferCounter.incrementAndGet()
+            }
+        }
+    }
+
+    private fun resolveLockedFocusDistance(
+        chars: CameraCharacteristics,
+        settings: CaptureSettings
+    ): Float? {
+        if (!settings.lockFocusDuringCapture) return null
+        val minFocus = chars.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: return null
+        if (minFocus <= 0f) return null
+        val target = latestFocusDistance ?: return null
+        return target.coerceIn(0f, minFocus)
+    }
+
+    private fun applyStabilizationSettings(
+        builder: CaptureRequest.Builder,
+        chars: CameraCharacteristics,
+        settings: CaptureSettings
+    ) {
+        val availOis = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+        if (availOis != null) {
+            val desiredOis = if (settings.enableOpticalStabilization) {
+                CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON
+            } else {
+                CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_OFF
+            }
+            if (availOis.contains(desiredOis)) {
+                builder.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, desiredOis)
+            }
+        }
+
+        val availEis = chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+        if (availEis != null) {
+            val desiredEis = if (settings.enableVideoStabilization) {
+                CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON
+            } else {
+                CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF
+            }
+            if (availEis.contains(desiredEis)) {
+                builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, desiredEis)
+            }
+        }
     }
 
     private fun applyCaptureSettings(
         builder: CaptureRequest.Builder,
         chars: CameraCharacteristics,
-        settings: CaptureSettings
+        settings: CaptureSettings,
+        lockedFocusDistance: Float?
     ) {
         builder.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
         CameraCalibrationExtractor.chooseFpsRange(chars, settings.targetFps)?.let { range ->
             builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
         }
         builder.set(CaptureRequest.CONTROL_AE_LOCK, settings.lockExposureDuringCapture)
-        val afMode = if (settings.lockFocusDuringCapture) {
-            CameraMetadata.CONTROL_AF_MODE_OFF
+        if (settings.lockFocusDuringCapture && lockedFocusDistance != null) {
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_OFF)
+            builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, lockedFocusDistance)
         } else {
-            CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO
+            builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
         }
-        builder.set(CaptureRequest.CONTROL_AF_MODE, afMode)
+        applyStabilizationSettings(builder, chars, settings)
+    }
+
+    private fun computeOrientationHint(chars: CameraCharacteristics): Int {
+        val sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
+        val facing = chars.get(CameraCharacteristics.LENS_FACING) ?: CameraMetadata.LENS_FACING_BACK
+        val deviceDegrees = when (displayRotation) {
+            Surface.ROTATION_0 -> 0
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        return if (facing == CameraMetadata.LENS_FACING_FRONT) {
+            (sensorOrientation + deviceDegrees) % 360
+        } else {
+            (sensorOrientation - deviceDegrees + 360) % 360
+        }
     }
 
     private fun prepareMediaRecorder(
         outputFile: File,
-        chars: CameraCharacteristics,
+        orientationHint: Int,
         settings: CaptureSettings
     ): MediaRecorder? {
         return try {
@@ -397,20 +535,6 @@ class Camera2VideoController(
                 recorder.setAudioSamplingRate(44_100)
             }
 
-            val sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
-            val facing = chars.get(CameraCharacteristics.LENS_FACING) ?: CameraMetadata.LENS_FACING_BACK
-            val deviceDegrees = when (displayRotation) {
-                Surface.ROTATION_0 -> 0
-                Surface.ROTATION_90 -> 90
-                Surface.ROTATION_180 -> 180
-                Surface.ROTATION_270 -> 270
-                else -> 0
-            }
-            val orientationHint = if (facing == CameraMetadata.LENS_FACING_FRONT) {
-                (sensorOrientation + deviceDegrees) % 360
-            } else {
-                (sensorOrientation - deviceDegrees + 360) % 360
-            }
             recorder.setOrientationHint(orientationHint)
             recorder.prepare()
             recorder

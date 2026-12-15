@@ -213,7 +213,9 @@ fun CaptureScreen(
                         Text(
                             text = "${settings.resolution.label}·${settings.targetFps}fps" +
                                 (if (settings.lockExposureDuringCapture) "·AE" else "") +
-                                (if (settings.lockFocusDuringCapture) "·AF" else ""),
+                                (if (settings.lockFocusDuringCapture) "·AF" else "") +
+                                (if (settings.enableOpticalStabilization) "·OIS" else "·OIS:OFF") +
+                                (if (settings.enableVideoStabilization) "·EIS" else ""),
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace,

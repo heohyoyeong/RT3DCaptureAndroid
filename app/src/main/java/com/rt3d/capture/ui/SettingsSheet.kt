@@ -81,9 +81,21 @@ fun SettingsSheet(
             )
             SettingSwitchRow(
                 title = "녹화 중 초점 잠금 (AF Lock)",
-                subtitle = "초점 거리 변화로 인한 내부 파라미터 변동 방지",
+                subtitle = "프리뷰의 현재 초점 거리를 녹화 중 고정",
                 checked = settings.lockFocusDuringCapture,
                 onCheckedChange = { onUpdateSettings(settings.copy(lockFocusDuringCapture = it)) }
+            )
+            SettingSwitchRow(
+                title = "광학식 흔들림 보정 (OIS)",
+                subtitle = "기본 OFF (정밀 SLAM/VIO 권장). 모션 블러 방지가 우선이면 ON",
+                checked = settings.enableOpticalStabilization,
+                onCheckedChange = { onUpdateSettings(settings.copy(enableOpticalStabilization = it)) }
+            )
+            SettingSwitchRow(
+                title = "전자식 흔들림 보정 (EIS)",
+                subtitle = "기본 OFF (3D/IMU 융합 시 반드시 OFF 권장 — 영상 크롭/왜곡 발생)",
+                checked = settings.enableVideoStabilization,
+                onCheckedChange = { onUpdateSettings(settings.copy(enableVideoStabilization = it)) }
             )
             SettingSwitchRow(
                 title = "오디오 녹음 (Audio)",

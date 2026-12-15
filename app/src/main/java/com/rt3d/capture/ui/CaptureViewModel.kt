@@ -98,7 +98,9 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
     fun updateSettings(newSettings: CaptureSettings) {
         if (_telemetry.value.isRecording) return
         val cameraChanged = newSettings.cameraId != _settings.value.cameraId ||
-            newSettings.resolution != _settings.value.resolution
+            newSettings.resolution != _settings.value.resolution ||
+            newSettings.enableOpticalStabilization != _settings.value.enableOpticalStabilization ||
+            newSettings.enableVideoStabilization != _settings.value.enableVideoStabilization
         _settings.value = newSettings
         sensorLogger.startPreview(newSettings)
         if (cameraChanged) {
@@ -176,6 +178,7 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
         _telemetry.value = _telemetry.value.copy(isRecording = false)
 
         cameraController.stopRecording(resumePreview = true)
+        val diagnostics = cameraController.getRecordingDiagnostics()
         sensorLogger.stopRecording(resumePreview = true)
         gnssLogger.stopRecording()
 
@@ -191,11 +194,19 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
                 Mp4PtsExtractor.extractPtsCsv(mp4File, ptsCsvFile)
             }.getOrDefault(0L)
 
-            val finalCounts = counts.copy(mp4ExtractedFrames = mp4FrameCount)
+            val finalCounts = counts.copy(
+                mp4ExtractedFrames = mp4FrameCount,
+                droppedVideoBuffers = diagnostics.droppedVideoBuffers
+            )
+            val updatedCamera = baseMetadata.camera?.copy(
+                observedOpticalStabilizationMode = diagnostics.observedOisMode,
+                observedVideoStabilizationMode = diagnostics.observedEisMode
+            )
             val finalMetadata = baseMetadata.copy(
                 endTimeUtcMs = endUtcMs,
                 endElapsedRealtimeNs = endElapsedNs,
                 durationMs = durationMs,
+                camera = updatedCamera,
                 sampleCounts = finalCounts
             )
             repository.writeMetadata(sessionDir, finalMetadata)
@@ -353,6 +364,8 @@ class CaptureViewModel(application: Application) : AndroidViewModel(application)
         recordNmea = recordNmea,
         recordAudio = recordAudio,
         lockExposureDuringCapture = lockExposureDuringCapture,
-        lockFocusDuringCapture = lockFocusDuringCapture
+        lockFocusDuringCapture = lockFocusDuringCapture,
+        enableOpticalStabilization = enableOpticalStabilization,
+        enableVideoStabilization = enableVideoStabilization
     )
 }

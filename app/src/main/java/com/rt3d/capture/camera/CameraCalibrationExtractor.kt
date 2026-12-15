@@ -97,7 +97,11 @@ object CameraCalibrationExtractor {
         cameraId: String,
         chars: CameraCharacteristics,
         videoSize: Size,
-        targetFps: Int
+        targetFps: Int,
+        orientationHintDeg: Int = 0,
+        opticalStabilizationRequested: Boolean = false,
+        videoStabilizationRequested: Boolean = false,
+        lockedFocusDistanceDiopters: Float? = null
     ): CameraCalibrationInfo {
         val facing = when (chars.get(CameraCharacteristics.LENS_FACING)) {
             CameraMetadata.LENS_FACING_BACK -> "BACK"
@@ -122,9 +126,10 @@ object CameraCalibrationExtractor {
             CameraMetadata.LENS_POSE_REFERENCE_AUTOMOTIVE -> "AUTOMOTIVE"
             else -> null
         }
-        val activeArray = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)?.let {
-            "${it.left},${it.top},${it.width()},${it.height()}"
-        }
+        val activeRect = chars.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        val preCorrectionRect = chars.get(CameraCharacteristics.SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE)
+        val activeArray = activeRect?.let { "${it.left},${it.top},${it.width()},${it.height()}" }
+        val preCorrectionArray = preCorrectionRect?.let { "${it.left},${it.top},${it.width()},${it.height()}" }
         val pixelArray = chars.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)?.let {
             "${it.width}x${it.height}"
         }
@@ -134,23 +139,53 @@ object CameraCalibrationExtractor {
         val focals = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.toList()
             ?: emptyList()
 
+        val refRect = preCorrectionRect ?: activeRect
+        val sensorVideoIntrinsics = if (intrinsics != null && refRect != null) {
+            CameraIntrinsicsScaler.scaleToVideo(
+                intrinsicCalibration = intrinsics,
+                sensorArrayWidth = refRect.width(),
+                sensorArrayHeight = refRect.height(),
+                videoWidth = videoSize.width,
+                videoHeight = videoSize.height
+            )
+        } else {
+            null
+        }
+        val orientedVideoIntrinsics = sensorVideoIntrinsics?.let {
+            CameraIntrinsicsScaler.rotateClockwise(it, orientationHintDeg)
+        }
+
+        val availOis = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)
+        val oisSupported = availOis?.contains(CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON) == true
+        val availEis = chars.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
+        val eisSupported = availEis?.any { it != CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF } == true
+
         return CameraCalibrationInfo(
             cameraId = cameraId,
             lensFacing = facing,
             sensorOrientationDeg = orientation,
+            orientationHintDeg = orientationHintDeg,
             timestampSource = tsSource,
             videoWidth = videoSize.width,
             videoHeight = videoSize.height,
             targetFps = targetFps,
             intrinsicCalibration = intrinsics,
+            sensorVideoIntrinsics = sensorVideoIntrinsics,
+            orientedVideoIntrinsics = orientedVideoIntrinsics,
             distortionCoefficients = distortion,
             poseRotation = poseRot,
             poseTranslation = poseTrans,
             poseReference = poseRef,
             activeArraySize = activeArray,
+            preCorrectionActiveArraySize = preCorrectionArray,
             pixelArraySize = pixelArray,
             physicalSizeMm = physicalSize,
-            availableFocalLengthsMm = focals
+            availableFocalLengthsMm = focals,
+            opticalStabilizationSupported = oisSupported,
+            videoStabilizationSupported = eisSupported,
+            opticalStabilizationRequested = opticalStabilizationRequested,
+            videoStabilizationRequested = videoStabilizationRequested,
+            lockedFocusDistanceDiopters = lockedFocusDistanceDiopters
         )
     }
 }
