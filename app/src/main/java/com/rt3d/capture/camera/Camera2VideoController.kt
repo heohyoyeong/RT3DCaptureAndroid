@@ -407,7 +407,7 @@ class Camera2VideoController(
             target: Surface,
             frameNumber: Long
         ) {
-            if (target == recorderSurface) {
+            if (isRecording && target == recorderSurface) {
                 droppedBufferCounter.incrementAndGet()
             }
         }

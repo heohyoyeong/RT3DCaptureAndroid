@@ -10,6 +10,8 @@ import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,37 +33,38 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.GpsFixed
-import androidx.compose.material.icons.filled.GpsNotFixed
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Sensors
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -69,10 +72,26 @@ import androidx.core.content.ContextCompat
 import com.rt3d.capture.data.CameraLensOption
 import com.rt3d.capture.data.CaptureSettings
 import com.rt3d.capture.data.LiveTelemetryState
+import com.rt3d.capture.data.VideoResolution
+import com.rt3d.capture.ui.components.CameraReticleAndHorizonOverlay
+import com.rt3d.capture.ui.components.GnssSignalBars
+import com.rt3d.capture.ui.components.ImuMotionSparkline
+import com.rt3d.capture.ui.components.ProGlassCard
+import com.rt3d.capture.ui.components.ProShutterButton
+import com.rt3d.capture.ui.components.SensorTripletMiniCard
+import com.rt3d.capture.ui.components.vectorNorm
+import com.rt3d.capture.ui.theme.AccentCyan
 import com.rt3d.capture.ui.theme.AccentTeal
+import com.rt3d.capture.ui.theme.BgDark
+import com.rt3d.capture.ui.theme.GlassBorder
+import com.rt3d.capture.ui.theme.GlassDark
 import com.rt3d.capture.ui.theme.RecordRed
+import com.rt3d.capture.ui.theme.TextPrimary
+import com.rt3d.capture.ui.theme.TextSecondary
 import com.rt3d.capture.ui.theme.WarningAmber
 import java.util.Locale
+
+private enum class HudMode { FULL, COMPACT, HIDDEN }
 
 @Composable
 fun CaptureScreen(
@@ -89,8 +108,18 @@ fun CaptureScreen(
     onOpenSessions: () -> Unit
 ) {
     val context = LocalContext.current
-    var showHud by remember { mutableStateOf(true) }
+    var hudMode by remember { mutableStateOf(HudMode.FULL) }
+    var showGrid by remember { mutableStateOf(true) }
     var showSettings by remember { mutableStateOf(false) }
+
+    val gyroHistory = remember { mutableStateListOf<Float>() }
+    LaunchedEffect(telemetry.gyro, telemetry.elapsedMs) {
+        val norm = vectorNorm(telemetry.gyro)
+        gyroHistory.add(norm)
+        if (gyroHistory.size > 48) {
+            gyroHistory.removeAt(0)
+        }
+    }
 
     var hasCameraPerm by remember {
         mutableStateOf(
@@ -135,8 +164,9 @@ fun CaptureScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(BgDark)
     ) {
+        // 1. Camera2 Live Preview
         if (hasCameraPerm) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -146,160 +176,316 @@ fun CaptureScreen(
                     }
                 }
             )
+            // 2. Pro Reticle & Live Artificial Horizon
+            CameraReticleAndHorizonOverlay(
+                showGrid = showGrid,
+                accel = telemetry.accel
+            )
         } else {
             PermissionPlaceholder(
                 onRequestPermissions = { permissionLauncher.launch(requiredPermissions) }
             )
         }
 
-        // Top Telemetry Bar
-        TopTelemetryBar(
-            telemetry = telemetry,
-            availableStorageMb = availableStorageMb,
-            hasLocationPerm = hasLocationPerm,
+        // Subtle Top & Bottom Cinematic Gradient Scrims
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(150.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(260.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))
+                    )
+                )
+        )
+
+        // 3. Top Instrument Header + Live Telemetry Dashboard
+        Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-        )
-
-        // Live Sensor HUD Overlay
-        AnimatedVisibility(
-            visible = showHud,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .statusBarsPadding()
-                .padding(start = 12.dp, end = 12.dp, top = 66.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            LiveSensorHudCard(telemetry = telemetry)
+            TopStatusStrip(
+                telemetry = telemetry,
+                availableStorageMb = availableStorageMb,
+                hasLocationPerm = hasLocationPerm
+            )
+
+            AnimatedVisibility(
+                visible = hudMode != HudMode.HIDDEN,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                ProTelemetryDashboard(
+                    telemetry = telemetry,
+                    gyroHistory = gyroHistory,
+                    compact = hudMode == HudMode.COMPACT
+                )
+            }
         }
 
-        // Bottom Controls
+        // 4. Bottom Pro Control Dock
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Color.Black.copy(alpha = 0.58f))
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Camera Lens & Quick Config Row
+            // Quick-Toggle Instrument Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Tap-to-cycle Resolution/FPS preset
+                QuickPillButton(
+                    text = "${settings.resolution.label}·${settings.targetFps}",
+                    active = true,
+                    activeColor = AccentCyan,
+                    enabled = !telemetry.isRecording,
+                    onClick = {
+                        val next = cycleVideoPreset(settings.resolution, settings.targetFps)
+                        onUpdateSettings(settings.copy(resolution = next.first, targetFps = next.second))
+                    }
+                )
+                QuickPillButton(
+                    text = if (settings.enableOpticalStabilization) "OIS ON" else "OIS OFF",
+                    active = !settings.enableOpticalStabilization,
+                    activeColor = AccentTeal,
+                    inactiveColor = WarningAmber,
+                    enabled = !telemetry.isRecording,
+                    onClick = {
+                        onUpdateSettings(
+                            settings.copy(enableOpticalStabilization = !settings.enableOpticalStabilization)
+                        )
+                    }
+                )
+                QuickPillButton(
+                    text = "AE LOCK",
+                    icon = if (settings.lockExposureDuringCapture) Icons.Default.Lock else null,
+                    active = settings.lockExposureDuringCapture,
+                    activeColor = WarningAmber,
+                    enabled = !telemetry.isRecording,
+                    onClick = {
+                        onUpdateSettings(
+                            settings.copy(lockExposureDuringCapture = !settings.lockExposureDuringCapture)
+                        )
+                    }
+                )
+                QuickPillButton(
+                    text = "AF LOCK",
+                    icon = if (settings.lockFocusDuringCapture) Icons.Default.Lock else null,
+                    active = settings.lockFocusDuringCapture,
+                    activeColor = WarningAmber,
+                    enabled = !telemetry.isRecording,
+                    onClick = {
+                        onUpdateSettings(
+                            settings.copy(lockFocusDuringCapture = !settings.lockFocusDuringCapture)
+                        )
+                    }
+                )
+                QuickPillButton(
+                    text = "GRID",
+                    icon = Icons.Default.GridOn,
+                    active = showGrid,
+                    activeColor = AccentTeal,
+                    enabled = true,
+                    onClick = { showGrid = !showGrid }
+                )
+            }
+
+            // Camera Lens Segmented Strip
             if (cameraOptions.isNotEmpty()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     cameraOptions.forEach { cam ->
-                        FilterChip(
-                            selected = settings.cameraId == cam.cameraId,
-                            enabled = !telemetry.isRecording,
-                            onClick = { onUpdateSettings(settings.copy(cameraId = cam.cameraId)) },
-                            label = { Text(cam.label, fontSize = 12.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = AccentTeal.copy(alpha = 0.25f),
-                                selectedLabelColor = AccentTeal
+                        val selected = settings.cameraId == cam.cameraId
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(
+                                    if (selected) AccentTeal.copy(alpha = 0.22f)
+                                    else Color.White.copy(alpha = 0.09f)
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selected) AccentTeal else Color.White.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(20.dp)
+                                )
+                                .clickable(enabled = !telemetry.isRecording) {
+                                    onUpdateSettings(settings.copy(cameraId = cam.cameraId))
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = cam.label,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) AccentTeal else TextPrimary.copy(alpha = 0.85f)
                             )
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color.White.copy(alpha = 0.12f)
-                    ) {
-                        Text(
-                            text = "${settings.resolution.label}·${settings.targetFps}fps" +
-                                (if (settings.lockExposureDuringCapture) "·AE" else "") +
-                                (if (settings.lockFocusDuringCapture) "·AF" else "") +
-                                (if (settings.enableOpticalStabilization) "·OIS" else "·OIS:OFF") +
-                                (if (settings.enableVideoStabilization) "·EIS" else ""),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = Color.White
-                        )
+                        }
                     }
                 }
             }
 
-            // Main Record / Sessions / Settings Row
+            // Shutter Dock Row
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Sessions Gallery Button
-                IconButton(
-                    onClick = onOpenSessions,
-                    enabled = !telemetry.isRecording
+                // Sessions Gallery Pill Button
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     BadgedBox(
                         badge = {
                             if (sessionCount > 0) {
-                                Badge { Text(sessionCount.toString()) }
+                                Badge(
+                                    containerColor = AccentTeal,
+                                    contentColor = Color(0xFF00211A)
+                                ) {
+                                    Text(sessionCount.toString(), fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Folder,
+                        GlassCircleIconButton(
+                            icon = Icons.Default.FolderOpen,
                             contentDescription = "세션 목록",
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
+                            enabled = !telemetry.isRecording,
+                            onClick = onOpenSessions
                         )
                     }
+                    Text(
+                        text = "세션",
+                        color = TextSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
 
-                // Record / Stop Button
-                RecordShutterButton(
+                // Pro Animated Shutter Button
+                ProShutterButton(
                     isRecording = telemetry.isRecording,
                     enabled = hasCameraPerm && !isFinalizing,
                     onClick = onToggleRecord
                 )
 
-                // Right Actions: HUD toggle + Settings
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { showHud = !showHud }) {
-                        Icon(
-                            imageVector = if (showHud) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                            contentDescription = "센서 HUD 토글",
-                            tint = AccentTeal
+                // Right Controls: HUD Mode + Settings
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        GlassCircleIconButton(
+                            icon = Icons.Default.Layers,
+                            contentDescription = "HUD 모드 전환",
+                            tint = if (hudMode == HudMode.HIDDEN) TextSecondary else AccentTeal,
+                            enabled = true,
+                            onClick = {
+                                hudMode = when (hudMode) {
+                                    HudMode.FULL -> HudMode.COMPACT
+                                    HudMode.COMPACT -> HudMode.HIDDEN
+                                    HudMode.HIDDEN -> HudMode.FULL
+                                }
+                            }
+                        )
+                        Text(
+                            text = when (hudMode) {
+                                HudMode.FULL -> "HUD"
+                                HudMode.COMPACT -> "MINI"
+                                HudMode.HIDDEN -> "OFF"
+                            },
+                            color = if (hudMode == HudMode.HIDDEN) TextSecondary else AccentTeal,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
-                    IconButton(
-                        onClick = { showSettings = true },
-                        enabled = !telemetry.isRecording
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Settings,
+                        GlassCircleIconButton(
+                            icon = Icons.Default.Tune,
                             contentDescription = "설정",
-                            tint = Color.White,
-                            modifier = Modifier.size(28.dp)
+                            enabled = !telemetry.isRecording,
+                            onClick = { showSettings = true }
+                        )
+                        Text(
+                            text = "설정",
+                            color = TextSecondary,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
             }
         }
 
+        // 5. Finalizing Overlay
         if (isFinalizing) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.7f)),
+                    .background(Color.Black.copy(alpha = 0.75f)),
                 contentAlignment = Alignment.Center
             ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ProGlassCard(
+                    cornerRadius = 20.dp,
+                    borderColor = AccentTeal.copy(alpha = 0.4f)
                 ) {
-                    CircularProgressIndicator(color = AccentTeal)
-                    Text(
-                        text = "세션 데이터 및 MP4 타임스탬프 정리 중...",
-                        color = Color.White,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        CircularProgressIndicator(color = AccentTeal, strokeWidth = 3.dp)
+                        Text(
+                            text = "세션 데이터 & MP4 타임스탬프 저장 중",
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "프레임 PTS 추출 및 메타데이터 정리 중...",
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             }
         }
@@ -315,91 +501,82 @@ fun CaptureScreen(
 }
 
 @Composable
-private fun TopTelemetryBar(
+private fun TopStatusStrip(
     telemetry: LiveTelemetryState,
     availableStorageMb: Long,
-    hasLocationPerm: Boolean,
-    modifier: Modifier = Modifier
+    hasLocationPerm: Boolean
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = Color.Black.copy(alpha = 0.65f)
+    val borderColor = if (telemetry.isRecording) RecordRed.copy(alpha = 0.65f) else GlassBorder
+    ProGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 14.dp,
+        borderColor = borderColor
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Recording Status + Timer
+            // Left: REC Timer / Ready Brand
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(10.dp)
+                        .size(9.dp)
                         .clip(CircleShape)
                         .background(if (telemetry.isRecording) RecordRed else AccentTeal)
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(7.dp))
                 Text(
                     text = if (telemetry.isRecording) {
                         "REC ${formatDuration(telemetry.elapsedMs)}"
                     } else {
-                        "READY"
+                        "RT3D READY"
                     },
-                    color = if (telemetry.isRecording) RecordRed else Color.White,
+                    color = if (telemetry.isRecording) RecordRed else TextPrimary,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
+                    fontSize = 12.sp
                 )
             }
 
-            // GPS Status
+            // Center: GNSS Signal Bars + Fix
             val hasFix = telemetry.latitude != null
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = if (hasFix) Icons.Default.GpsFixed else Icons.Default.GpsNotFixed,
-                    contentDescription = null,
-                    tint = when {
-                        !hasLocationPerm -> RecordRed
-                        hasFix -> AccentTeal
-                        else -> WarningAmber
-                    },
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                val gpsText = when {
+                GnssSignalBars(hasFix = hasFix && hasLocationPerm, avgCn0DbHz = telemetry.avgCn0DbHz)
+                Spacer(modifier = Modifier.width(6.dp))
+                val gpsLabel = when {
                     !hasLocationPerm -> "GPS OFF"
                     hasFix -> String.format(
                         Locale.US,
-                        "%.1fm (%d/%d)",
+                        "%.1fm · %dsat",
                         telemetry.gpsAccuracyM ?: 0f,
-                        telemetry.satellitesUsed,
-                        telemetry.satellitesTotal
+                        telemetry.satellitesUsed
                     )
-                    else -> "NO FIX (${telemetry.satellitesTotal})"
+                    else -> "WAIT (${telemetry.satellitesTotal})"
                 }
                 Text(
-                    text = gpsText,
-                    color = Color.White,
+                    text = gpsLabel,
+                    color = if (hasFix) TextPrimary else WarningAmber,
                     fontFamily = FontFamily.Monospace,
-                    fontSize = 11.sp
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
 
-            // IMU Hz & Free Space
+            // Right: IMU Hz + Storage
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Default.Sensors,
                     contentDescription = null,
                     tint = AccentTeal,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(14.dp)
                 )
-                Spacer(modifier = Modifier.width(3.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = "${telemetry.estimatedImuHz}Hz · ${String.format(Locale.US, "%.1fG", availableStorageMb / 1024.0)}",
-                    color = Color.White,
+                    color = TextPrimary,
                     fontFamily = FontFamily.Monospace,
                     fontSize = 11.sp
                 )
@@ -409,100 +586,195 @@ private fun TopTelemetryBar(
 }
 
 @Composable
-private fun LiveSensorHudCard(telemetry: LiveTelemetryState) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = Color.Black.copy(alpha = 0.58f)
+private fun ProTelemetryDashboard(
+    telemetry: LiveTelemetryState,
+    gyroHistory: List<Float>,
+    compact: Boolean
+) {
+    ProGlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 14.dp
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            HudLine(
-                "ACC",
-                telemetry.accel?.let { String.format(Locale.US, "%+6.2f %+6.2f %+6.2f m/s²", it[0], it[1], it[2]) }
-                    ?: "---"
+            ImuMotionSparkline(
+                gyroHistory = gyroHistory,
+                modifier = Modifier.fillMaxWidth()
             )
-            HudLine(
-                "GYR",
-                telemetry.gyro?.let { String.format(Locale.US, "%+6.3f %+6.3f %+6.3f rad/s", it[0], it[1], it[2]) }
-                    ?: "---"
-            )
-            HudLine(
-                "MAG",
-                telemetry.mag?.let { String.format(Locale.US, "%+6.1f %+6.1f %+6.1f uT", it[0], it[1], it[2]) }
-                    ?: "---"
-            )
-            HudLine(
-                "BAR",
-                telemetry.pressureHpa?.let { String.format(Locale.US, "%.2f hPa", it) } ?: "---"
-            )
-            HudLine(
-                "GPS",
-                if (telemetry.latitude != null && telemetry.longitude != null) {
-                    String.format(
-                        Locale.US,
-                        "%.6f, %.6f | Alt %.1fm",
-                        telemetry.latitude,
-                        telemetry.longitude,
-                        telemetry.altitudeM ?: 0.0
+
+            if (!compact) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SensorTripletMiniCard(
+                        title = "ACC",
+                        unit = "m/s²",
+                        values = telemetry.accel,
+                        decimals = 2,
+                        modifier = Modifier.weight(1f)
                     )
-                } else {
-                    "수신 대기 중 (위성 ${telemetry.satellitesUsed}/${telemetry.satellitesTotal})"
+                    SensorTripletMiniCard(
+                        title = "GYR",
+                        unit = "r/s",
+                        values = telemetry.gyro,
+                        decimals = 2,
+                        modifier = Modifier.weight(1f)
+                    )
+                    SensorTripletMiniCard(
+                        title = "MAG",
+                        unit = "µT",
+                        values = telemetry.mag,
+                        decimals = 1,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
-            )
+
+                // GPS + Baro Telemetry Strip
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.05f))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (telemetry.latitude != null && telemetry.longitude != null) {
+                            String.format(
+                                Locale.US,
+                                "%.5f, %.5f · %.1fm",
+                                telemetry.latitude,
+                                telemetry.longitude,
+                                telemetry.altitudeM ?: 0.0
+                            )
+                        } else {
+                            "GNSS 위성 탐색 중 (${telemetry.satellitesUsed}/${telemetry.satellitesTotal})"
+                        },
+                        color = TextPrimary,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = telemetry.pressureHpa?.let {
+                            String.format(Locale.US, "%.1f hPa", it)
+                        } ?: "--- hPa",
+                        color = AccentCyan,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+
             if (telemetry.isRecording) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "FRAMES: ${telemetry.videoFrameCount}  |  IMU: ${telemetry.imuSampleCount}  |  GPS: ${telemetry.gpsFixCount}",
-                    color = AccentTeal,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 11.sp
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(RecordRed.copy(alpha = 0.14f))
+                        .border(1.dp, RecordRed.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    CounterPill("FRAMES", telemetry.videoFrameCount.toString(), TextPrimary)
+                    CounterPill("IMU", telemetry.imuSampleCount.toString(), AccentTeal)
+                    CounterPill("GPS", telemetry.gpsFixCount.toString(), AccentCyan)
+                }
             }
         }
     }
 }
 
 @Composable
-private fun HudLine(label: String, value: String) {
+private fun CounterPill(label: String, value: String, valueColor: Color) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = "$label ",
-            color = AccentTeal,
+            color = TextSecondary,
+            fontSize = 9.sp,
             fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Bold,
-            fontSize = 11.sp
+            fontWeight = FontWeight.SemiBold
         )
         Text(
             text = value,
-            color = Color.White,
+            color = valueColor,
+            fontSize = 11.sp,
             fontFamily = FontFamily.Monospace,
-            fontSize = 11.sp
+            fontWeight = FontWeight.Bold
         )
     }
 }
 
 @Composable
-private fun RecordShutterButton(
-    isRecording: Boolean,
-    enabled: Boolean,
+private fun QuickPillButton(
+    text: String,
+    active: Boolean,
+    activeColor: Color,
+    inactiveColor: Color = TextSecondary,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val accent = if (active) activeColor else inactiveColor
+    val bg = if (active) accent.copy(alpha = 0.20f) else GlassDark
+    val border = if (active) accent.copy(alpha = 0.75f) else GlassBorder
+
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(12.dp)
+            )
+        }
+        Text(
+            text = text,
+            color = if (active) accent else TextPrimary.copy(alpha = 0.85f),
+            fontSize = 11.sp,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun GlassCircleIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color = TextPrimary,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Box(
         modifier = Modifier
-            .size(76.dp)
+            .size(48.dp)
             .clip(CircleShape)
-            .border(4.dp, Color.White, CircleShape)
+            .background(GlassDark)
+            .border(1.dp, GlassBorder, CircleShape)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(if (isRecording) 30.dp else 58.dp)
-                .clip(if (isRecording) RoundedCornerShape(6.dp) else CircleShape)
-                .background(if (enabled) RecordRed else Color.Gray)
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (enabled) tint else tint.copy(alpha = 0.35f),
+            modifier = Modifier.size(22.dp)
         )
     }
 }
@@ -512,29 +784,72 @@ private fun PermissionPlaceholder(onRequestPermissions: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(32.dp),
+            .background(
+                Brush.verticalGradient(listOf(Color(0xFF0A1422), BgDark))
+            )
+            .padding(28.dp),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ProGlassCard(
+            cornerRadius = 24.dp,
+            borderColor = AccentTeal.copy(alpha = 0.35f)
         ) {
-            Text(
-                text = "카메라 및 GPS 권한 필요",
-                style = MaterialTheme.typography.titleLarge,
-                color = Color.White,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = "영상과 IMU/GPS 센서 데이터를 동기화하여 취득하려면 카메라 및 정밀 위치 권한을 허용해 주세요.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Button(onClick = onRequestPermissions) {
-                Text("권한 허용하기")
+            Column(
+                modifier = Modifier.padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(AccentTeal.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CameraAlt,
+                        contentDescription = null,
+                        tint = AccentTeal,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+                Text(
+                    text = "RT3DCapture 권한 설정",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "카메라 영상과 고속 IMU·GPS 센서 데이터를 정밀 동기화하여 취득하려면 카메라 및 정밀 위치 권한을 허용해 주세요.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+                Button(
+                    onClick = onRequestPermissions,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AccentTeal,
+                        contentColor = Color(0xFF00211A)
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("권한 허용하고 시작하기", fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
+}
+
+private fun cycleVideoPreset(currentRes: VideoResolution, currentFps: Int): Pair<VideoResolution, Int> {
+    val presets = listOf(
+        VideoResolution.FHD_1080P to 30,
+        VideoResolution.FHD_1080P to 60,
+        VideoResolution.UHD_4K to 30,
+        VideoResolution.HD_720P to 30
+    )
+    val idx = presets.indexOfFirst { it.first == currentRes && it.second == currentFps }
+    return presets[(idx + 1) % presets.size]
 }
 
 private fun formatDuration(elapsedMs: Long): String {

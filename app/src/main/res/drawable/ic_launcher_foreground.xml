@@ -1,0 +1,100 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer orbital sensor ring (segmented precision arcs inside safe zone) -->
+    <path
+        android:pathData="M31,36 A29,29 0 0,1 77,36"
+        android:strokeWidth="2.2"
+        android:strokeColor="#CC00E5B8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M77,72 A29,29 0 0,1 31,72"
+        android:strokeWidth="2.2"
+        android:strokeColor="#CC38BDF8"
+        android:strokeLineCap="round" />
+
+    <!-- Camera viewfinder corner brackets -->
+    <path
+        android:pathData="M27,37 L27,29 Q27,27 29,27 L37,27"
+        android:strokeWidth="2.4"
+        android:strokeColor="#FF00E5B8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M71,27 L79,27 Q81,27 81,29 L81,37"
+        android:strokeWidth="2.4"
+        android:strokeColor="#FF00E5B8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M27,71 L27,79 Q27,81 29,81 L37,81"
+        android:strokeWidth="2.4"
+        android:strokeColor="#FF38BDF8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M71,81 L79,81 Q81,81 81,79 L81,71"
+        android:strokeWidth="2.4"
+        android:strokeColor="#FF38BDF8"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- 3D Isometric Cube Faces (subtle futuristic glass shading) -->
+    <!-- Top face -->
+    <path android:pathData="M54,32 L73,43 L54,54 L35,43 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="35"
+                android:startY="32"
+                android:endX="73"
+                android:endY="54">
+                <item android:color="#6600E5B8" android:offset="0.0" />
+                <item android:color="#4038BDF8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Left face -->
+    <path
+        android:pathData="M35,43 L54,54 L54,76 L35,65 Z"
+        android:fillColor="#3D0EA5E9" />
+
+    <!-- Right face -->
+    <path
+        android:pathData="M73,43 L54,54 L54,76 L73,65 Z"
+        android:fillColor="#550F2940" />
+
+    <!-- 3D Cube Outer & Inner Wireframe Edges -->
+    <path
+        android:pathData="M54,32 L73,43 L73,65 L54,76 L35,65 L35,43 Z"
+        android:strokeWidth="2.4"
+        android:strokeColor="#FFE6FFFA"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M35,43 L54,54 L73,43 M54,54 L54,76"
+        android:strokeWidth="1.9"
+        android:strokeColor="#CC7DF9E2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- Center Capture / Record Core Glow -->
+    <path
+        android:pathData="M54,45.5 A8.5,8.5 0 1,1 53.99,45.5 Z"
+        android:fillColor="#4DFF3B5C" />
+    <path
+        android:pathData="M54,49.2 A4.8,4.8 0 1,1 53.99,49.2 Z"
+        android:fillColor="#FFFF3B5C" />
+    <path
+        android:pathData="M52.5,51.2 A1.5,1.5 0 1,1 52.49,51.2 Z"
+        android:fillColor="#CCFFFFFF" />
+
+    <!-- Orbital GNSS Satellite Node -->
+    <path
+        android:pathData="M77,33 A3.0,3.0 0 1,1 76.99,33 Z"
+        android:fillColor="#FFFFB020" />
+</vector>
